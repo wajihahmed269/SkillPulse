@@ -1,0 +1,70 @@
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-CHANGE_ME_LOCAL_ROOT}
+      MYSQL_DATABASE: ${DB_NAME:-skillpulse}
+      MYSQL_USER: ${DB_USER:-skillpulse}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-CHANGE_ME_LOCAL_APP}
+    ports:
+      - "${MYSQL_PUBLISHED_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - skillpulse
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    
+  backend:
+    image: ${DOCKERHUB_USERNAME:-skillpulse-local}/skillpulse-backend:latest
+    build: ./backend
+    restart: unless-stopped
+    networks:
+      - skillpulse
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_USER: ${DB_USER:-skillpulse}
+      DB_PASSWORD: ${DB_PASSWORD:-CHANGE_ME_LOCAL_APP}
+      DB_NAME: ${DB_NAME:-skillpulse}
+      PORT: "8080"
+  
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  frontend:
+    image: ${DOCKERHUB_USERNAME:-skillpulse-local}/skillpulse-frontend:latest
+    build: ./frontend
+    restart: unless-stopped
+    networks:
+      - skillpulse
+    ports:
+      - "80:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  mysql_data:
+
+networks:
+  skillpulse:
