@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: skillpulse-observability
+
+# Local/dev observability bundle for kind. The Services intentionally use
+# NodePort for localhost access through k8s/kind-config.yaml.
+resources:
+  - namespace.yaml
+  - prometheus.yaml
+  - grafana.yaml
+
+generatorOptions:
+  disableNameSuffixHash: true
