@@ -1,0 +1,71 @@
+name: Rollback Kubernetes Overlay
+
+on:
+  workflow_dispatch:
+    inputs:
+      overlay:
+        description: Kustomize overlay to roll back
+        required: true
+        default: dev
+        type: choice
+        options:
+          - dev
+          - stg
+          - prod
+      image_tag:
+        description: Existing image tag or commit SHA to deploy
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Pin selected overlay to rollback tag
+        env:
+          OVERLAY: ${{ inputs.overlay }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          FILE="k8s/overlays/${OVERLAY}/kustomization.yaml"
+          export FILE
+          if [ ! -f "$FILE" ]; then
+            echo "ERROR: overlay file not found: $FILE"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          path = Path(os.environ["FILE"])
+          tag = os.environ["IMAGE_TAG"]
+
+          lines = path.read_text().splitlines()
+          for idx, line in enumerate(lines):
+              if line.strip().startswith("newTag:"):
+                  lines[idx] = f"    newTag: {tag}"
+          path.write_text("\n".join(lines) + "\n")
+          PY
+
+      - name: Commit rollback manifest change
+        env:
+          OVERLAY: ${{ inputs.overlay }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Overlay ${OVERLAY} already uses ${IMAGE_TAG}; nothing to commit."
+            exit 0
+          fi
+          git add "k8s/overlays/${OVERLAY}/kustomization.yaml"
+          git commit -m "rollback: ${OVERLAY} to ${IMAGE_TAG}"
+          git push

@@ -1,0 +1,70 @@
+name: CD (kind cluster manifest bump)
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  bump-manifests:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Pin overlay images to commit SHA
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          DOCKER_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          OVERLAY: ${{ vars.K8S_DEPLOY_OVERLAY || 'dev' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DOCKER_USER" ]; then
+            echo "ERROR: DOCKERHUB_USERNAME secret is not set."
+            exit 1
+          fi
+          FILE="k8s/overlays/${OVERLAY}/kustomization.yaml"
+          export FILE
+          if [ ! -f "$FILE" ]; then
+            echo "ERROR: overlay file not found: $FILE"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          path = Path(os.environ["FILE"])
+          sha = os.environ["SHA"]
+          docker_user = os.environ["DOCKER_USER"]
+
+          text = path.read_text()
+          text = text.replace("name: trainwithshubham/skillpulse-backend", f"name: {docker_user}/skillpulse-backend")
+          text = text.replace("name: trainwithshubham/skillpulse-frontend", f"name: {docker_user}/skillpulse-frontend")
+          lines = text.splitlines()
+          for idx, line in enumerate(lines):
+              if line.strip().startswith("newTag:"):
+                  lines[idx] = f"    newTag: {sha}"
+          path.write_text("\n".join(lines) + "\n")
+          PY
+
+      - name: Commit and push if changed
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          OVERLAY: ${{ vars.K8S_DEPLOY_OVERLAY || 'dev' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Overlay ${OVERLAY} already pinned to ${SHA}; nothing to commit."
+            exit 0
+          fi
+          git add "k8s/overlays/${OVERLAY}/kustomization.yaml"
+          git commit -m "deploy: pin ${OVERLAY} images to ${SHA:0:7}"
+          git push
